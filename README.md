@@ -6,7 +6,7 @@
 
 The editable Android code and gesture tests are in maker/. The two archive parts contain the original MakerThor baseline. Use prepare.sh to verify that baseline and install the current code before building. Unzipping the parts alone gives the older version.
 
-Use Linux with Python 3, curl, GNU tar, zstd, unzip, JDK 17, Android SDK 36, build tools 35.0.0, NDK 30.0.16248370 and CMake 3.31.6. Set ANDROID_HOME. From the repository root run
+Use Linux with Python 3, curl, GNU tar, zstd, unzip, glslangValidator (glslang-tools on Ubuntu), JDK 17, Android SDK 36, build tools 35.0.0, NDK 30.0.16248370 and CMake 3.31.6. Set ANDROID_HOME. From the repository root run
 
     bash prepare.sh
     bash work/test.sh
