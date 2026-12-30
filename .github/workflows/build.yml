@@ -1,0 +1,31 @@
+name: MakerThor Android development build
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and unpack source
+        run: |
+          cat source.zip.part00 source.zip.part01 > MakerThor-1.4.2-source.zip
+          echo "e9d96996073e7a9b8db1e6f7df76eb3c070134eb03efb9485fd1a8464e449831  MakerThor-1.4.2-source.zip" | sha256sum -c -
+          unzip -q MakerThor-1.4.2-source.zip -d kit
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install pinned Android tools
+        run: sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;30.0.16248370" "cmake;3.31.6"
+      - name: Test display logic
+        run: bash kit/test.sh
+      - name: Build for ARM64
+        run: bash kit/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MakerThor-Dev
+          path: kit/source/src/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
