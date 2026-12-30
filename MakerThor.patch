@@ -1,0 +1,330 @@
+diff --git a/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/AuxCompanionActivity.kt b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/AuxCompanionActivity.kt
+index 410df05..6ba7b2f 100644
+--- a/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/AuxCompanionActivity.kt
++++ b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/AuxCompanionActivity.kt
+@@ -40,6 +40,7 @@ import org.yuzu.yuzu_emu.views.AuxScreenHost
+  */
+ class AuxCompanionActivity : Activity() {
+ 
++    private var makerSurface: android.view.SurfaceView? = null
+     private var host: AuxScreenHost? = null
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+@@ -71,7 +72,9 @@ class AuxCompanionActivity : Activity() {
+                 followSystemBrightness = displayIdCompat() != Display.DEFAULT_DISPLAY,
+                 logTag = "[AuxCompanion]"
+             )
+-            setContentView(newHost.createView())
++            val panel = newHost.createView()
++            makerSurface = panel
++            setContentView(panel)
+             host = newHost
+         } catch (e: Exception) {
+             // Same process as the game: a crash here would take the game down with it.
+@@ -90,12 +93,19 @@ class AuxCompanionActivity : Activity() {
+         Log.info("[AuxCompanion] up on display ${displayIdCompat()}")
+     }
+ 
++    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
++        if (MakerThor.topTouch(makerSurface, event)) return true
++        return super.dispatchTouchEvent(event)
++    }
++
+     override fun onStart() {
+         super.onStart()
+         host?.start()
++        makerSurface?.let { MakerThor.topStarted(it) }
+     }
+ 
+     override fun onStop() {
++        makerSurface?.let { MakerThor.topStopped(it) }
+         host?.stop()
+         super.onStop()
+     }
+diff --git a/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/EmulationActivity.kt b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/EmulationActivity.kt
+index 804a53e..c88b4e8 100644
+--- a/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/EmulationActivity.kt
++++ b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/EmulationActivity.kt
+@@ -254,6 +254,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
+ 
+     override fun onResume() {
+         super.onResume()
++        if (hasEmulationSession) attachMakerThor()
+         nfcReader.startScanning()
+         startMotionSensorListener()
+         InputHandler.updateControllerData()
+@@ -270,6 +271,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
+ 
+     override fun onDestroy() {
+         mainHandler.removeCallbacks(romSwapStopTimeoutRunnable)
++        MakerThor.detach(this)
+         super.onDestroy()
+         if (launchRedirected) return // nothing was set up (see ScreenSwap)
+         if (isFinishing) CompanionApp.endSession() // Eden Duo: No Companion App
+@@ -756,6 +758,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
+     }
+ 
+     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
++        if (MakerThor.bottomTouch(this, event)) return true
+         val navHostFragment = supportFragmentManager.findFragmentById(R.id.fragment_container) as? NavHostFragment
+         val emulationFragment = navHostFragment?.childFragmentManager?.fragments?.firstOrNull() as? org.yuzu.yuzu_emu.fragments.EmulationFragment
+ 
+@@ -789,6 +792,11 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
+         return super.dispatchTouchEvent(event)
+     }
+ 
++    private fun attachMakerThor() {
++        MakerThor.attach(this, processSessionGame?.programIdHex,
++            findViewById<android.view.SurfaceView>(R.id.surface_emulation))
++    }
++
+     fun onEmulationStarted() {
+         if (Looper.myLooper() != Looper.getMainLooper()) {
+             mainHandler.post { onEmulationStarted() }
+@@ -800,7 +808,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
+         emulationViewModel.setIsEmulationStopping(false)
+         emulationViewModel.setEmulationStopped(false)
+         NativeLibrary.playTimeManagerStart()
+-
++        attachMakerThor()
+     }
+ 
+     fun onEmulationStopped(status: Int) {
+@@ -808,6 +816,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
+             mainHandler.post { onEmulationStopped(status) }
+             return
+         }
++        MakerThor.detach(this)
+         hasEmulationSession = false
+         processHasEmulationSession = false
+         if (isWaitingForRomSwapStop) {
+@@ -825,6 +834,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
+ 
+     fun updateSessionGame(game: Game?) {
+         processSessionGame = game
++        if (hasEmulationSession) attachMakerThor()
+     }
+ 
+     fun onProgramChanged(programIndex: Int) {
+diff --git a/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerMode.java b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerMode.java
+new file mode 100644
+index 0000000..b968bcf
+--- /dev/null
++++ b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerMode.java
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++package org.yuzu.yuzu_emu.activities;
++
++final class MakerMode {
++    enum Mode { FULL, EDIT, TEST }
++    static Mode next(Mode mode, boolean reset) {
++        if (reset) return Mode.FULL;
++        return mode == Mode.EDIT ? Mode.TEST : Mode.EDIT;
++    }
++    static boolean play(float x, float y) {
++        return x >= .025f && x <= .112f && y >= .875f && y <= .985f;
++    }
++    static boolean eligible(String title, int gameDisplay, int panelDisplay) {
++        return "01009B90006DC000".equalsIgnoreCase(title)
++            && gameDisplay > 0 && panelDisplay == 0;
++    }
++}
+diff --git a/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerThor.java b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerThor.java
+new file mode 100644
+index 0000000..d1d1c80
+--- /dev/null
++++ b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerThor.java
+@@ -0,0 +1,193 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++package org.yuzu.yuzu_emu.activities;
++
++import android.app.Activity;
++import android.graphics.Bitmap;
++import android.graphics.Color;
++import android.os.Handler;
++import android.os.Looper;
++import android.os.SystemClock;
++import android.view.*;
++import android.widget.*;
++import org.yuzu.yuzu_emu.activities.MakerMode.Mode;
++
++// All callbacks run on the Android main thread. Never suspend the underlying game surface.
++public final class MakerThor {
++    private static Activity owner;
++    private static SurfaceView game, top;
++    private static String title;
++    private static Mode mode = Mode.FULL;
++    private static LinearLayout cover;
++    private static ImageView preview;
++    private static Bitmap pinned;
++    private static int generation;
++    private static boolean candidate, tracking, swallowed;
++    private static float startX, startY;
++    private static final Handler main = new Handler(Looper.getMainLooper());
++
++    public static void attach(Activity a, String id, SurfaceView view) {
++        if (owner == a && view == game && title != null && title.equals(id)) return;
++        if (owner != null) detach(owner);
++        if (view == null || !"01009B90006DC000".equalsIgnoreCase(id)) return;
++        owner = a;
++        game = view;
++        title = id;
++    }
++
++    public static void detach(Activity a) {
++        if (owner != a) return;
++        reset();
++        owner = null;
++        game = null;
++        title = null;
++    }
++
++    public static void topStarted(SurfaceView v) {
++        if (top != v) reset();
++        top = v;
++    }
++
++    public static void topStopped(SurfaceView v) {
++        if (top != v) return;
++        reset();
++        top = null;
++    }
++
++    private static boolean ready() {
++        return game != null && top != null && game.getDisplay() != null
++            && top.getDisplay() != null && game.getWidth() > 0 && top.getWidth() > 0
++            && game.getHeight() > 0 && top.getHeight() > 0
++            && MakerMode.eligible(title, game.getDisplay().getDisplayId(),
++                top.getDisplay().getDisplayId());
++    }
++
++    private static void reset() {
++        if (mode != Mode.FULL) show(Mode.FULL);
++        generation++;
++        pinned = null;
++        candidate = tracking = swallowed = false;
++    }
++
++    public static boolean topTouch(SurfaceView v, MotionEvent e) {
++        if (v == null || v != top || !ready()) return false;
++        switch (e.getActionMasked()) {
++        case MotionEvent.ACTION_DOWN:
++            tracking = true;
++            startX = e.getRawX();
++            startY = e.getRawY();
++            break;
++        case MotionEvent.ACTION_MOVE:
++            if (Math.hypot(e.getRawX()-startX, e.getRawY()-startY) >
++                ViewConfiguration.get(v.getContext()).getScaledTouchSlop()) tracking = false;
++            break;
++        case MotionEvent.ACTION_UP:
++            if (tracking) {
++                boolean hold = e.getEventTime()-e.getDownTime() >= 650;
++                if (mode == Mode.EDIT && !hold) capture();
++                show(MakerMode.next(mode, hold));
++            }
++            tracking = false;
++            break;
++        default:
++            tracking = false;
++        }
++        return true;
++    }
++
++    public static boolean bottomTouch(Activity a, MotionEvent e) {
++        if (owner != a) return false;
++        if (!ready()) {
++            if (mode != Mode.FULL) reset();
++            return false;
++        }
++        int action = e.getActionMasked();
++        if (action == MotionEvent.ACTION_DOWN) {
++            swallowed = mode == Mode.TEST;
++            candidate = false;
++        }
++        if (swallowed) return true;
++        if (mode != Mode.EDIT) return false;
++        int[] loc = new int[2];
++        game.getLocationOnScreen(loc);
++        boolean hit = MakerMode.play((e.getRawX()-loc[0])/game.getWidth(),
++            (e.getRawY()-loc[1])/game.getHeight());
++        if (action == MotionEvent.ACTION_DOWN) {
++            candidate = hit;
++            if (hit) capture();
++        } else if (!hit || e.getPointerCount() != 1 || action == MotionEvent.ACTION_CANCEL) {
++            candidate = false;
++        } else if (candidate && action == MotionEvent.ACTION_UP) {
++            candidate = false;
++            int stamp = generation;
++            // Let the original editor receive its UP before covering it.
++            main.post(() -> {
++                if (stamp == generation && ready() && mode == Mode.EDIT) show(Mode.TEST);
++            });
++        }
++        return false;
++    }
++
++    private static void capture() {
++        final int stamp = ++generation;
++        pinned = null;
++        if (!game.getHolder().getSurface().isValid()) return;
++        Bitmap b = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888);
++        try {
++            PixelCopy.request(game, b, result -> {
++                if (stamp != generation || result != PixelCopy.SUCCESS) return;
++                pinned = Bitmap.createBitmap(b, 101, 67, 422, 237);
++                if (preview != null) preview.setImageBitmap(pinned);
++            }, main);
++        } catch (IllegalArgumentException ignored) {
++            // A disappearing surface leaves the timer usable.
++        }
++    }
++
++    private static void show(Mode next) {
++        if (cover != null) {
++            if (cover.getParent() instanceof ViewGroup) ((ViewGroup)cover.getParent()).removeView(cover);
++            cover = null;
++            preview = null;
++        }
++        mode = next;
++        candidate = false;
++        float scale = next == Mode.EDIT ? 1f/.66f : 1f;
++        top.setScaleX(scale);
++        top.setScaleY(scale);
++        top.setTranslationX(next == Mode.EDIT ? (.5f-.157f-.33f)*scale*top.getWidth() : 0);
++        top.setTranslationY(next == Mode.EDIT ? (.5f-.185f-.33f)*scale*top.getHeight() : 0);
++        if (next != Mode.TEST) {
++            generation++;
++            pinned = null;
++            return;
++        }
++        cover = new LinearLayout(owner);
++        cover.setOrientation(LinearLayout.VERTICAL);
++        cover.setGravity(Gravity.CENTER);
++        cover.setBackgroundColor(Color.rgb(16,25,41));
++        cover.setClickable(true);
++        label("PLAYTEST   /   EDITOR SNAPSHOT", 15, 0xffffcf43);
++        preview = new ImageView(owner);
++        preview.setImageBitmap(pinned);
++        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
++        cover.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1f));
++        Chronometer timer = new Chronometer(owner);
++        timer.setTextSize(24);
++        timer.setTextColor(Color.WHITE);
++        timer.setBase(SystemClock.elapsedRealtime());
++        cover.addView(timer);
++        timer.start();
++        label("Tap top for editor view   /   Hold top for full view", 13, 0xff84ecd2);
++        owner.addContentView(cover, new ViewGroup.LayoutParams(-1,-1));
++    }
++
++    private static void label(String text, int size, int color) {
++        TextView t = new TextView(owner);
++        t.setText(text);
++        t.setTextSize(size);
++        t.setTextColor(color);
++        t.setGravity(Gravity.CENTER);
++        t.setPadding(6,12,6,12);
++        cover.addView(t);
++    }
++}
