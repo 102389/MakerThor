@@ -1,0 +1,35 @@
+name: Publish MakerThor 0.1.0 alpha
+on:
+  push:
+    branches: [publish/makerthor-alpha-0.1.0]
+    paths: [.github/workflows/alpha.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify original build and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api repos/102389/MakerThor/actions/artifacts/18212644238/zip > build.zip
+          echo '25adaf6897c48bf84ac4a63adb6359add5a40ec636f809630e1c92aed1193744  build.zip' | sha256sum -c -
+          unzip -q build.zip -d build
+          mapfile -d '' files < <(find build -type f -name '*.apk' -print0)
+          printf '%s\n' "${files[@]}"
+          test "${#files[@]}" -eq 1
+          apk=MakerThor-v0.1.0-arm64.apk
+          cp "${files[0]}" "$apk"
+          sdk=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$sdk/apksigner" verify --print-certs "$apk"
+          "$sdk/aapt" dump badging "$apk" | grep -E '^(package:|native-code:|application-label:|sdkVersion:)'
+          unzip -Z1 "$apk" | grep '^lib/arm64-v8a/' > /dev/null
+          gh release create v0.1.0 "$apk" --target 3b39bc315400b708264440510087d1be533f183a --prerelease --title 'MakerThor v0.1.0 Alpha' --notes "Experimental Android development build of MakerThor, an Eden fork for the AYN Thor. Download $apk under Assets for ARM64 devices. Installation and gameplay have not been tested. Bugs and compatibility issues are possible.
+
+          SHA256: $(sha256sum "$apk" | cut -d ' ' -f1)"
+          gh release view v0.1.0 --json url,isDraft,isPrerelease,assets
