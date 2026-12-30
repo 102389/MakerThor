@@ -6,11 +6,13 @@
 
 The editable Android code and gesture tests are in maker/. The two archive parts contain the original MakerThor baseline. Use prepare.sh to verify that baseline and install the current code before building. Unzipping the parts alone gives the older version.
 
-Use Linux with JDK 17, Android SDK 36, build tools 35.0.0, NDK 30.0.16248370 and CMake 3.31.6. Set ANDROID_HOME. From the repository root run
+Use Linux with Python 3, curl, GNU tar, zstd, unzip, JDK 17, Android SDK 36, build tools 35.0.0, NDK 30.0.16248370 and CMake 3.31.6. Set ANDROID_HOME. From the repository root run
 
     bash prepare.sh
     bash work/test.sh
     bash work/build.sh
+
+Preparation downloads the pinned ARM64 SDL package, verifies its SHA-512 digest and stages the Java bindings before Gradle runs. A push to main changing prepare.sh or the build workflow can request a build with [build apk] in the commit message. Manual runs still work.
 
 The build prints the APK path. To keep a previous build, pass a new folder name to prepare.sh and use it in place of work. The root MakerThor.patch is an alternative for a clean [Eden Duo v1.4.2](https://github.com/igawa6/eden-duo/tree/v1.4.2) checkout. Apply once with git apply. The prepared tree already includes those changes.
 

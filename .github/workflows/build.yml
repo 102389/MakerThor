@@ -1,9 +1,14 @@
 name: MakerThor Android development build
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [prepare.sh, .github/workflows/build.yml]
 permissions:
   contents: read
 jobs:
   android:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build apk]')
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -16,7 +21,7 @@ jobs:
           cache-dependency-path: |
             source.zip.part00
             source.zip.part01
-      - name: Verify archive and apply current sources
+      - name: Verify archive and stage SDL before Kotlin
         run: bash prepare.sh
       - name: Test display logic
         run: bash work/test.sh
@@ -29,7 +34,9 @@ jobs:
       - name: Compile MakerThor Android classes
         run: |
           javac -cp "$ANDROID_HOME/platforms/android-36/android.jar" \
-            -d "$RUNNER_TEMP/maker-classes" maker/MakerMode.java maker/MakerThor.java
+            -d "$RUNNER_TEMP/maker-classes" maker/MakerMode.java maker/MakerThor.java \
+            work/source/externals/generated/sdl/java/org/libsdl/app/*.java \
+            work/source/src/android/app/src/main/java/org/libsdl/app/EdenAudioContext.java
       - name: Build for ARM64
         run: bash work/build.sh
       - uses: actions/upload-artifact@v4
