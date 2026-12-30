@@ -1,25 +1,20 @@
 # MakerThor for Eden Duo 1.4.2
- 
-For GitHub builds, open Actions, choose MakerThor Android development build and select Run workflow. Download MakerThor-Dev after a successful run. For local use, join the two parts first. On macOS or Linux run the following in the repository directory.
 
-    cat source.zip.part00 source.zip.part01 > MakerThor-1.4.2-source.zip
-    unzip MakerThor-1.4.2-source.zip -d kit
-    cd kit
+[Run the Android build](https://github.com/102389/MakerThor/actions/workflows/build.yml) on main. Download MakerThor-Dev from a successful run and extract the APK. This development build uses the upstream debug key and is for personal testing.
 
-The workflow joins the parts automatically. The full mirror companion is also available separately in the repository.
+## Source and local builds
 
-This is modified source, not an installable APK. The full tree in source/ already contains MakerThor.patch. The original source is https://github.com/igawa6/eden-duo/tree/v1.4.2. See source/LICENSE.txt and the individual source notices. Changes to the Android activities and the two new Java files are under GPL-3.0-or-later. No game data is included.
+The editable Android code and gesture tests are in maker/. The two archive parts contain the original MakerThor baseline. Use prepare.sh to verify that baseline and install the current code before building. Unzipping the parts alone gives the older version.
 
-## Build
+Use Linux with JDK 17, Android SDK 36, build tools 35.0.0, NDK 30.0.16248370 and CMake 3.31.6. Set ANDROID_HOME. From the repository root run
 
-Use a Linux machine with JDK 17, Android SDK 36, Android build tools 35.0.0, NDK 30.0.16248370 and CMake 3.31.6. Use the version in the Android Gradle file over the older README. Set ANDROID_HOME and run these from this folder with internet access.
+    bash prepare.sh
+    bash work/test.sh
+    bash work/build.sh
 
-    bash test.sh
-    bash build.sh
+The build prints the APK path. To keep a previous build, pass a new folder name to prepare.sh and use it in place of work. The root MakerThor.patch is an alternative for a clean [Eden Duo v1.4.2](https://github.com/igawa6/eden-duo/tree/v1.4.2) checkout. Apply once with git apply. The prepared tree already includes those changes.
 
-The script prints the APK path under source/src/android/app/build/outputs/apk. If your checkout needs Git metadata, use a fresh git clone of the v1.4.2 tag as source/ and apply MakerThor.patch once there. The patch is only for a clean checkout.
-
-Alternatively, the kit includes a manual GitHub Actions workflow. Keep the kit contents at the repository root, including .github and the source directory. Run MakerThor Android development build from Actions and download the artifact if the build succeeds. No workflow was run remotely. The local Android build stopped at plugin resolution. The workflow is untested. Use the development build for personal testing only. Its signing key is the project's public debug key.
+See work/source/LICENSE.txt and individual file notices. The MakerThor changes are GPL-3.0-or-later. No game data is included.
 
 ## Thor setup
 
@@ -34,4 +29,4 @@ Alternatively, the kit includes a manual GitHub Actions workflow. Keep the kit c
 
 The Play trigger uses a touch rectangle, not game-state detection. Tapping the same area in another menu can trigger it. This prototype covers the bottom view while the original game continues to render there. It does not move the game between displays. The timer measures elapsed real time. The snapshot is one local crop kept in memory. It may be blank if PixelCopy fails. There is no live minimap, automatic return, or independent game camera.
 
-The Java files compiled against Android API 35. The standalone unit test covers title and screen checks, tap coordinates and mode transitions. The patch applied cleanly to fresh 1.4.2 sources. Kotlin integration, APK build, touch alignment, GPU mirroring and device behavior remain unverified.
+Ordinary drawing gestures skip Play hit testing after the initial touch. A second finger or movement beyond Android touch slop cancels the pending Play action. The snapshot uses a single cropped 416 by 234 pixel transfer. Failed captures leave the timer usable. The display crop follows window resizing. Hardware behavior still needs testing on the Thor.

@@ -108,39 +108,68 @@ index 804a53e..c88b4e8 100644
      fun onProgramChanged(programIndex: Int) {
 diff --git a/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerMode.java b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerMode.java
 new file mode 100644
-index 0000000..b968bcf
+index 0000000..7b2c12f
 --- /dev/null
 +++ b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerMode.java
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,44 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +package org.yuzu.yuzu_emu.activities;
 +
 +final class MakerMode {
 +    enum Mode { FULL, EDIT, TEST }
++    static final String TITLE = "01009B90006DC000";
++    static final float LEFT = .157f, TOP = .185f, SIZE = .66f;
++    static final int HOLD_MS = 650;
++
 +    static Mode next(Mode mode, boolean reset) {
 +        if (reset) return Mode.FULL;
 +        return mode == Mode.EDIT ? Mode.TEST : Mode.EDIT;
 +    }
++
 +    static boolean play(float x, float y) {
 +        return x >= .025f && x <= .112f && y >= .875f && y <= .985f;
 +    }
++
 +    static boolean eligible(String title, int gameDisplay, int panelDisplay) {
-+        return "01009B90006DC000".equalsIgnoreCase(title)
-+            && gameDisplay > 0 && panelDisplay == 0;
++        return TITLE.equalsIgnoreCase(title) && gameDisplay > 0 && panelDisplay == 0;
++    }
++
++    // One instance per screen. Losing a second finger must never turn a pinch into a tap.
++    static final class Tap {
++        private float x, y, limit;
++        private boolean active;
++
++        void begin(float x, float y, int slop) {
++            this.x = x;
++            this.y = y;
++            limit = (float) slop * slop;
++            active = true;
++        }
++
++        boolean active() { return active; }
++        void cancel() { active = false; }
++
++        boolean update(float px, float py, int count) {
++            float dx = px - x, dy = py - y;
++            active = active && count == 1 && dx * dx + dy * dy <= limit;
++            return active;
++        }
 +    }
 +}
 diff --git a/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerThor.java b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerThor.java
 new file mode 100644
-index 0000000..d1d1c80
+index 0000000..20a9354
 --- /dev/null
 +++ b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/MakerThor.java
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,241 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +package org.yuzu.yuzu_emu.activities;
 +
 +import android.app.Activity;
 +import android.graphics.Bitmap;
 +import android.graphics.Color;
++import android.graphics.Rect;
++import android.os.Build;
 +import android.os.Handler;
 +import android.os.Looper;
 +import android.os.SystemClock;
@@ -148,27 +177,36 @@ index 0000000..d1d1c80
 +import android.widget.*;
 +import org.yuzu.yuzu_emu.activities.MakerMode.Mode;
 +
-+// All callbacks run on the Android main thread. Never suspend the underlying game surface.
++// UI thread only. Each screen releases its references when its activity goes away.
 +public final class MakerThor {
++    private static final Handler main = new Handler(Looper.getMainLooper());
++    private static final MakerMode.Tap upper = new MakerMode.Tap();
++    private static final MakerMode.Tap lower = new MakerMode.Tap();
++    private static final int[] origin = new int[2];
 +    private static Activity owner;
 +    private static SurfaceView game, top;
-+    private static String title;
 +    private static Mode mode = Mode.FULL;
 +    private static LinearLayout cover;
++    private static Chronometer timer;
 +    private static ImageView preview;
++    private static TextView heading;
 +    private static Bitmap pinned;
 +    private static int generation;
-+    private static boolean candidate, tracking, swallowed;
-+    private static float startX, startY;
-+    private static final Handler main = new Handler(Looper.getMainLooper());
++    private static boolean swallowed, pending;
++
++    private static final View.OnLayoutChangeListener resize =
++        (v,l,t,r,b,ol,ot,or,ob) -> {
++            if (v == top && mode == Mode.EDIT) transform(true);
++        };
 +
 +    public static void attach(Activity a, String id, SurfaceView view) {
-+        if (owner == a && view == game && title != null && title.equals(id)) return;
++        boolean supported = view != null && MakerMode.TITLE.equalsIgnoreCase(id);
++        if (supported && owner == a && game == view) return;
 +        if (owner != null) detach(owner);
-+        if (view == null || !"01009B90006DC000".equalsIgnoreCase(id)) return;
-+        owner = a;
-+        game = view;
-+        title = id;
++        if (supported) {
++            owner = a;
++            game = view;
++        }
 +    }
 +
 +    public static void detach(Activity a) {
@@ -176,139 +214,175 @@ index 0000000..d1d1c80
 +        reset();
 +        owner = null;
 +        game = null;
-+        title = null;
 +    }
 +
 +    public static void topStarted(SurfaceView v) {
-+        if (top != v) reset();
++        if (top == v) return;
++        if (top != null) topStopped(top);
 +        top = v;
++        v.addOnLayoutChangeListener(resize);
 +    }
 +
 +    public static void topStopped(SurfaceView v) {
 +        if (top != v) return;
 +        reset();
++        v.removeOnLayoutChangeListener(resize);
 +        top = null;
 +    }
 +
 +    private static boolean ready() {
-+        return game != null && top != null && game.getDisplay() != null
-+            && top.getDisplay() != null && game.getWidth() > 0 && top.getWidth() > 0
-+            && game.getHeight() > 0 && top.getHeight() > 0
-+            && MakerMode.eligible(title, game.getDisplay().getDisplayId(),
-+                top.getDisplay().getDisplayId());
++        if (game == null || top == null || game.getWidth() <= 0 || top.getWidth() <= 0
++            || game.getHeight() <= 0 || top.getHeight() <= 0) return false;
++        Display bottom = game.getDisplay(), panel = top.getDisplay();
++        return bottom != null && panel != null
++            && MakerMode.eligible(MakerMode.TITLE, bottom.getDisplayId(), panel.getDisplayId());
++    }
++
++    private static void clearCapture() {
++        generation++;
++        pending = false;
++        pinned = null;
 +    }
 +
 +    private static void reset() {
-+        if (mode != Mode.FULL) show(Mode.FULL);
-+        generation++;
-+        pinned = null;
-+        candidate = tracking = swallowed = false;
++        show(Mode.FULL);
++        swallowed = false;
++        upper.cancel();
++    }
++
++    private static int slop(View v) {
++        return ViewConfiguration.get(v.getContext()).getScaledTouchSlop();
 +    }
 +
 +    public static boolean topTouch(SurfaceView v, MotionEvent e) {
 +        if (v == null || v != top || !ready()) return false;
-+        switch (e.getActionMasked()) {
-+        case MotionEvent.ACTION_DOWN:
-+            tracking = true;
-+            startX = e.getRawX();
-+            startY = e.getRawY();
-+            break;
-+        case MotionEvent.ACTION_MOVE:
-+            if (Math.hypot(e.getRawX()-startX, e.getRawY()-startY) >
-+                ViewConfiguration.get(v.getContext()).getScaledTouchSlop()) tracking = false;
-+            break;
-+        case MotionEvent.ACTION_UP:
-+            if (tracking) {
-+                boolean hold = e.getEventTime()-e.getDownTime() >= 650;
-+                if (mode == Mode.EDIT && !hold) capture();
-+                show(MakerMode.next(mode, hold));
-+            }
-+            tracking = false;
-+            break;
-+        default:
-+            tracking = false;
++        int action = e.getActionMasked();
++        if (action == MotionEvent.ACTION_DOWN) {
++            upper.begin(e.getRawX(), e.getRawY(), slop(v));
++        } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
++            upper.cancel();
++        } else if (upper.update(e.getRawX(), e.getRawY(), e.getPointerCount())
++                && action == MotionEvent.ACTION_UP) {
++            upper.cancel();
++            boolean hold = e.getEventTime() - e.getDownTime() >= MakerMode.HOLD_MS;
++            if (mode == Mode.EDIT && !hold) capture();
++            show(MakerMode.next(mode, hold));
 +        }
 +        return true;
 +    }
 +
++    private static boolean playHit(MotionEvent e) {
++        return MakerMode.play((e.getRawX()-origin[0])/game.getWidth(),
++            (e.getRawY()-origin[1])/game.getHeight());
++    }
++
 +    public static boolean bottomTouch(Activity a, MotionEvent e) {
 +        if (owner != a) return false;
-+        if (!ready()) {
-+            if (mode != Mode.FULL) reset();
-+            return false;
-+        }
 +        int action = e.getActionMasked();
 +        if (action == MotionEvent.ACTION_DOWN) {
++            if (!ready()) {
++                reset();
++                return false;
++            }
 +            swallowed = mode == Mode.TEST;
-+            candidate = false;
++            lower.cancel();
++            if (mode == Mode.EDIT) {
++                clearCapture();
++                game.getLocationOnScreen(origin);
++                if (playHit(e)) {
++                    lower.begin(e.getRawX(), e.getRawY(), slop(game));
++                    capture();
++                }
++            }
++            return swallowed;
 +        }
++        // Preserve ownership of each gesture even if a mode changes between DOWN and UP.
 +        if (swallowed) return true;
-+        if (mode != Mode.EDIT) return false;
-+        int[] loc = new int[2];
-+        game.getLocationOnScreen(loc);
-+        boolean hit = MakerMode.play((e.getRawX()-loc[0])/game.getWidth(),
-+            (e.getRawY()-loc[1])/game.getHeight());
-+        if (action == MotionEvent.ACTION_DOWN) {
-+            candidate = hit;
-+            if (hit) capture();
-+        } else if (!hit || e.getPointerCount() != 1 || action == MotionEvent.ACTION_CANCEL) {
-+            candidate = false;
-+        } else if (candidate && action == MotionEvent.ACTION_UP) {
-+            candidate = false;
++        if (!lower.active()) return false;
++        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN
++                || !lower.update(e.getRawX(), e.getRawY(), e.getPointerCount()) || !playHit(e)) {
++            lower.cancel();
++            clearCapture();
++        } else if (action == MotionEvent.ACTION_UP) {
++            lower.cancel();
 +            int stamp = generation;
-+            // Let the original editor receive its UP before covering it.
++            // Let the editor process UP before covering it.
 +            main.post(() -> {
-+                if (stamp == generation && ready() && mode == Mode.EDIT) show(Mode.TEST);
++                if (stamp == generation && mode == Mode.EDIT && ready()) show(Mode.TEST);
 +            });
 +        }
 +        return false;
 +    }
 +
 +    private static void capture() {
-+        final int stamp = ++generation;
-+        pinned = null;
-+        if (!game.getHolder().getSurface().isValid()) return;
-+        Bitmap b = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888);
++        clearCapture();
++        if (Build.VERSION.SDK_INT < 26 || !game.getHolder().getSurface().isValid()) return;
++        Rect frame = game.getHolder().getSurfaceFrame();
++        int w = frame.width(), h = frame.height();
++        if (w < 2 || h < 2) return;
++        int left = Math.round(w * MakerMode.LEFT), y = Math.round(h * MakerMode.TOP);
++        Rect crop = new Rect(left, y, left + Math.round(w * MakerMode.SIZE),
++            y + Math.round(h * MakerMode.SIZE));
++        // Crop and resize in one transfer. Never reuse a destination while PixelCopy owns it.
++        Bitmap result = Bitmap.createBitmap(416, 234, Bitmap.Config.ARGB_8888);
++        final int stamp = generation;
++        pending = true;
 +        try {
-+            PixelCopy.request(game, b, result -> {
-+                if (stamp != generation || result != PixelCopy.SUCCESS) return;
-+                pinned = Bitmap.createBitmap(b, 101, 67, 422, 237);
-+                if (preview != null) preview.setImageBitmap(pinned);
++            PixelCopy.request(game, crop, result, status -> {
++                if (generation != stamp) return;
++                pending = false;
++                if (status == PixelCopy.SUCCESS) pinned = result;
++                refreshPreview();
 +            }, main);
-+        } catch (IllegalArgumentException ignored) {
-+            // A disappearing surface leaves the timer usable.
++        } catch (IllegalArgumentException invalidSurface) {
++            pending = false;
 +        }
 +    }
 +
-+    private static void show(Mode next) {
-+        if (cover != null) {
-+            if (cover.getParent() instanceof ViewGroup) ((ViewGroup)cover.getParent()).removeView(cover);
-+            cover = null;
-+            preview = null;
-+        }
-+        mode = next;
-+        candidate = false;
-+        float scale = next == Mode.EDIT ? 1f/.66f : 1f;
++    private static void transform(boolean edit) {
++        if (top == null) return;
++        float scale = edit ? 1f / MakerMode.SIZE : 1f;
++        float inset = (1f - MakerMode.SIZE) / 2;
 +        top.setScaleX(scale);
 +        top.setScaleY(scale);
-+        top.setTranslationX(next == Mode.EDIT ? (.5f-.157f-.33f)*scale*top.getWidth() : 0);
-+        top.setTranslationY(next == Mode.EDIT ? (.5f-.185f-.33f)*scale*top.getHeight() : 0);
-+        if (next != Mode.TEST) {
-+            generation++;
-+            pinned = null;
-+            return;
++        top.setTranslationX(edit ? (inset - MakerMode.LEFT) * scale * top.getWidth() : 0);
++        top.setTranslationY(edit ? (inset - MakerMode.TOP) * scale * top.getHeight() : 0);
++    }
++
++    private static void refreshPreview() {
++        if (preview == null) return;
++        preview.setImageBitmap(pinned);
++        heading.setText(pending ? "PLAYTEST   /   CAPTURING" :
++            pinned == null ? "PLAYTEST   /   SNAPSHOT UNAVAILABLE" : "PLAYTEST   /   EDITOR SNAPSHOT");
++    }
++
++    private static void show(Mode next) {
++        lower.cancel();
++        if (next != Mode.TEST) clearCapture();
++        if (mode == next) return;
++        if (cover != null) {
++            timer.stop();
++            preview.setImageDrawable(null);
++            if (cover.getParent() instanceof ViewGroup) ((ViewGroup)cover.getParent()).removeView(cover);
++            timer = null;
++            heading = null;
++            preview = null;
++            cover = null;
 +        }
++        mode = next;
++        transform(next == Mode.EDIT);
++        if (next != Mode.TEST) return;
 +        cover = new LinearLayout(owner);
 +        cover.setOrientation(LinearLayout.VERTICAL);
 +        cover.setGravity(Gravity.CENTER);
 +        cover.setBackgroundColor(Color.rgb(16,25,41));
 +        cover.setClickable(true);
-+        label("PLAYTEST   /   EDITOR SNAPSHOT", 15, 0xffffcf43);
++        heading = label("", 15, 0xffffcf43);
 +        preview = new ImageView(owner);
-+        preview.setImageBitmap(pinned);
 +        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
 +        cover.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1f));
-+        Chronometer timer = new Chronometer(owner);
++        refreshPreview();
++        timer = new Chronometer(owner);
 +        timer.setTextSize(24);
 +        timer.setTextColor(Color.WHITE);
 +        timer.setBase(SystemClock.elapsedRealtime());
@@ -318,7 +392,7 @@ index 0000000..d1d1c80
 +        owner.addContentView(cover, new ViewGroup.LayoutParams(-1,-1));
 +    }
 +
-+    private static void label(String text, int size, int color) {
++    private static TextView label(String text, int size, int color) {
 +        TextView t = new TextView(owner);
 +        t.setText(text);
 +        t.setTextSize(size);
@@ -326,5 +400,6 @@ index 0000000..d1d1c80
 +        t.setGravity(Gravity.CENTER);
 +        t.setPadding(6,12,6,12);
 +        cover.addView(t);
++        return t;
 +    }
 +}
